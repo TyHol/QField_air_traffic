@@ -10,7 +10,8 @@ import org.qgis
 import Theme
 
 // QField Air Traffic — informal live aircraft overlay for QField
-// Shows the Irish Coast Guard helicopters (default), all aircraft, or aircraft
+// Shows "My aircraft" (default: your own list of ICAO hex codes, drawn with an icon you
+// choose; out of the box the six Irish Coast Guard helicopters), all aircraft, or aircraft
 // matching filters, in the visible map area plus a small margin.
 // Data: adsb.fi (free, 1 request/s, personal non-commercial use, credit adsb.fi),
 // adsb.lol (ODbL; 500 requests/day per IP without a key) or any
@@ -33,7 +34,11 @@ Item {
     category: "ircgHeliTracker"
 
     // what to show (always only aircraft in the visible map area)
-    property string showMode: "coastguard"     // "coastguard" | "all" | "filtered"
+    property string showMode: "mine"           // "mine" | "all" | "filtered" (0.1.0: "coastguard")
+    // "My aircraft": ICAO hex code then an optional name, one per line (see parseMyAircraft)
+    property string myAircraftList: "4CAEF0: EI-IRD\n4CAF18: EI-IRG\n4CAEF8: EI-IRO\n4CAED0: EI-IRR\n4CAF09: EI-IRS\n4CAF3A: EI-IRT"
+    property string myIcon: "rescue"           // a key of `icons`, or "auto" (by aircraft type)
+    property string myColour: "#e30613"
     // filters for "filtered" (comma-separated, case-insensitive, match any)
     property string regPrefixes: ""
     property string callsignPrefixes: ""
@@ -51,16 +56,53 @@ Item {
     property string speedUnit: "kt"            // "kt" | "kmh"
   }
 
-  readonly property var showModes: ["coastguard", "all", "filtered"]
-  readonly property var showLabels: ["Coast Guard helicopters", "All aircraft", "Filtered aircraft"]
-  readonly property var modeColours: ({ coastguard: "#e8501e", all: "#1e88e5", filtered: "#8e24aa" })
+  readonly property var showModes: ["mine", "all", "filtered"]
+  readonly property var showLabels: ["My aircraft", "All aircraft", "Filtered aircraft"]
+  readonly property var modeColours: ({ mine: "#e8501e", all: "#1e88e5", filtered: "#8e24aa" })
   readonly property color modeColour: modeColours[cfg.showMode] || "#e8501e"
 
-  // The six Irish Coast Guard AW189s (Bristow Ireland): ICAO hex code -> registration
-  readonly property var ircg: ({
-    "4CAEF0": "EI-IRD", "4CAF18": "EI-IRG", "4CAEF8": "EI-IRO",
-    "4CAED0": "EI-IRR", "4CAF09": "EI-IRS", "4CAF3A": "EI-IRT"
-  })
+  // "My aircraft": ICAO hex code -> name ("" = none). The default list is the six Irish
+  // Coast Guard AW189s (Bristow Ireland).
+  readonly property var myAircraft: parseMyAircraft(cfg.myAircraftList).map
+
+  // The list's text: one aircraft per line (or comma-separated), its 6-character ICAO hex
+  // code then, if you like, a name: "4CAEF0: EI-IRD", "4CAEF0 = EI-IRD" or "4CAEF0 EI-IRD".
+  // Quotes and braces are ignored, so {"4CAEF0": "EI-IRD", …} works too.
+  // Returns { map: {HEX: name}, bad: [entries not understood] }.
+  function parseMyAircraft(text) {
+    const map = {}, bad = []
+    for (const part of (text || "").split(/[\n,;]+/)) {
+      const entry = part.replace(/["'{}]/g, "").trim()
+      if (!entry)
+        continue
+      const m = entry.match(/^([0-9a-f]{6})(?:\s*[:=]\s*|\s+|$)(.*)$/i)
+      if (m)
+        map[m[1].toUpperCase()] = m[2].trim()
+      else
+        bad.push(entry)
+    }
+    return { map: map, bad: bad }
+  }
+  function isMine(ac) { return myAircraft[(ac.hex || "").toUpperCase()] !== undefined }
+  function hasMine() { return Object.keys(myAircraft).length > 0 }
+
+  // the icons and colours "My aircraft" can have (keys: keys of `icons` / colours)
+  readonly property var myIconChoices: [
+    { key: "rescue", label: "Two-tone helicopter" }, { key: "heli", label: "Helicopter" },
+    { key: "small", label: "Light plane" }, { key: "medium", label: "Medium plane" },
+    { key: "large", label: "Large plane" }, { key: "auto", label: "By aircraft type" }
+  ]
+  readonly property var myColourChoices: [
+    { key: "#e30613", label: "Red" }, { key: "#f57c00", label: "Orange" },
+    { key: "#fdd835", label: "Yellow" }, { key: "#2e7d32", label: "Green" },
+    { key: "#1565c0", label: "Blue" }, { key: "#6a1b9a", label: "Purple" },
+    { key: "#212121", label: "Black" }, { key: "#ffffff", label: "White" }
+  ]
+
+  // the icon an aircraft is drawn with: yours get the one you chose ("auto": by type)
+  function iconFor(kind, mine) {
+    return mine && icons[cfg.myIcon] ? cfg.myIcon : kind
+  }
 
   // ---- what each aircraft is, and its icon (the QGIS plugin has the same icons and rules) ----
   // ICAO type codes (Doc 8643): helicopters and tiltrotors; planes by wake turbulence category,
@@ -124,8 +166,6 @@ Item {
                                           A5: "large", A7: "heli" })
 
   function kindOf(ac) {
-    if (ircg[(ac.hex || "").toUpperCase()] !== undefined)
-      return "cg"
     const t = (ac.t || "").toUpperCase(), cat = (ac.category || "").toUpperCase()
     const byType = typeKinds[t]
     if (byType === "tower" || byType === "vehicle")
@@ -151,11 +191,11 @@ Item {
   // in order: [fill, x, y, x, y, …], the right half of the outline from nose to tail, mirrored
   // for the left. Fill "" = the aircraft's colour.
   readonly property var icons: ({
-    cg: [
+    rescue: [                                  // white + the colour (Coast Guard red by default)
       ["#ffffff", 0,-4.9, 12.2,-17.1, 14.2,-15.1, 2,-2.9, 14.2,9.3, 12.2,11.3, 0,-0.9],
-      ["#e30613", 0,-13, 3.6,-11.6, 6,-7.5, 6.4,-2, 5.6,2, 0,2],
+      ["", 0,-13, 3.6,-11.6, 6,-7.5, 6.4,-2, 5.6,2, 0,2],
       ["#ffffff", 0,2, 5.6,2, 3.8,6, 1.8,8.5, 1.4,15, 0,15],
-      ["#e30613", 0,15, 5.2,15, 5.2,18.5, 0,18.5],
+      ["", 0,15, 5.2,15, 5.2,18.5, 0,18.5],
       ["#ffffff", 0,-6.6, 6.1,-6.6, 6.4,-2.6, 0,-2.6]
     ],
     heli: [
@@ -291,11 +331,11 @@ Item {
   property int quotaLeft: -1                 // adsb.lol requests left (-1 = not seen yet)
   property real quotaResetAt: 0              // epoch ms
 
-  // a Coast Guard heli within closeKm (of you, else the map centre) speeds polling up:
+  // one of your aircraft within closeKm (of you, else the map centre) speeds polling up:
   // the closer it is, the faster, down to fastestS overhead
   readonly property real closeKm: 15
   readonly property int fastestS: 5
-  property string nearName: ""               // nearest Coast Guard heli within closeKm
+  property string nearName: ""               // nearest of your aircraft within closeKm
   property real nearKm: -1                   // its distance (-1 = none that close)
   property bool fromGps: false               // distances measured from you (else the map centre)
   readonly property int pollIntervalS: pollSecondsFor(cfg.pollSeconds, nearKm)
@@ -375,11 +415,12 @@ Item {
     }
   }
 
-  // Coast Guard helicopters / all aircraft / filtered aircraft
+  // my aircraft / all aircraft / filtered aircraft
   function setShow(mode) {
-    if (mode === "filtered" && !hasFilters()) {
-      toast("QField Air Traffic: set the filters first")
-      settingsDialog.load("filtered")
+    if (mode === "mine" ? !hasMine() : mode === "filtered" && !hasFilters()) {
+      toast("QField Air Traffic: " + (mode === "mine" ? "add your aircraft first"
+                                                       : "set the filters first"))
+      settingsDialog.load(mode)
       settingsDialog.open()
       return
     }
@@ -453,9 +494,9 @@ Item {
   function requestUrl() {
     const q = viewQuery()
     queryBox = q.box
-    if (cfg.showMode === "coastguard")             // six codes: far less data than the area
-      return hexUrl(Object.keys(ircg))
-    // at least closeKm round the centre, so a close Coast Guard heli is always seen
+    if (cfg.showMode === "mine")                   // just your codes: far less data than the area
+      return hexUrl(Object.keys(myAircraft))
+    // at least closeKm round the centre, so one of yours close by is always seen
     let nm = Math.max(1, Math.ceil(Math.max(q.radius, closeKm / 1.852)))
     if (nm > 250) {
       nm = 250
@@ -508,17 +549,17 @@ Item {
   function keep(ac) {
     if (!inView(ac))
       return false
-    if (cfg.showMode === "coastguard")
-      return ircg[(ac.hex || "").toUpperCase()] !== undefined
+    if (cfg.showMode === "mine")
+      return isMine(ac)
     if (cfg.showMode === "filtered")
       return matchesFilters(ac)
     return true
   }
 
-  // callsign, else registration, else hex code
+  // callsign, else registration, else your name for it, else hex code
   function aircraftName(ac) {
     const hex = (ac.hex || "").toUpperCase()
-    return (ac.flight || "").trim() || ac.r || ircg[hex] || hex
+    return (ac.flight || "").trim() || ac.r || myAircraft[hex] || hex
   }
 
   // ---- networking ----------------------------------------------------------
@@ -532,6 +573,10 @@ Item {
     }
     if (Date.now() < pauseUntil)
       return                                       // rate limited / rejected: wait
+    if (cfg.showMode === "mine" && !hasMine()) {
+      reportProblem("your aircraft list is empty: add some in Settings")
+      return
+    }
     const wait = lastRequestAt + gapMs - Date.now()
     if (wait > 0) {                                // pace requests: adsb.fi allows 1/s
       gapTimer.interval = wait
@@ -638,7 +683,7 @@ Item {
     deselect()
   }
 
-  // ---- poll faster while a Coast Guard heli is close ---------------------------
+  // ---- poll faster while one of your aircraft is close ------------------------
   function pollSecondsFor(base, km) {
     base = Math.max(fastestS, base)
     if (km < 0 || km >= closeKm)
@@ -660,29 +705,28 @@ Item {
     return { lat: c.lat, lon: c.lon, gps: false }
   }
 
-  // km from ref to a Coast Guard heli; -1 for any other aircraft
-  function heliKm(ref, a) {
-    if (ircg[(a.hex || "").toUpperCase()] === undefined || typeof a.lat !== "number"
-        || typeof a.lon !== "number")
+  // km from ref to one of your aircraft; -1 for any other aircraft
+  function myKm(ref, a) {
+    if (!isMine(a) || typeof a.lat !== "number" || typeof a.lon !== "number")
       return -1
     return distanceNm(ref.lat, ref.lon, a.lat, a.lon) * 1.852
   }
 
-  // nearest Coast Guard heli within closeKm, also one outside a small view or filtered out
-  function nearestHeli(list, ref) {
+  // nearest of your aircraft within closeKm, also one outside a small view or filtered out
+  function nearestMine(list, ref) {
     let best = null
     for (const a of list) {
-      const km = heliKm(ref, a)
+      const km = myKm(ref, a)
       if (km >= 0 && km < closeKm && (!best || km < best.km))
         best = { name: aircraftName(a), km: km, gps: ref.gps }
     }
     return best
   }
 
-  // pollTimer follows pollIntervalS; say so when a heli comes close and when it leaves
+  // pollTimer follows pollIntervalS; say so when one comes close and when it leaves
   function adaptInterval(list, ref) {
     const was = nearKm >= 0
-    const n = nearestHeli(list, ref)
+    const n = nearestMine(list, ref)
     nearKm = n ? n.km : -1
     nearName = n ? n.name : ""
     if (!tracking)
@@ -691,7 +735,7 @@ Item {
       toast("QField Air Traffic: " + n.name + " is " + Math.round(n.km) + " km from "
             + (n.gps ? "you" : "the map centre") + ": updating every " + pollIntervalS + " s")
     else if (!n && was)
-      toast("QField Air Traffic: no Coast Guard helicopter within " + closeKm
+      toast("QField Air Traffic: none of your aircraft within " + closeKm
             + " km, updating every " + pollIntervalS + " s")
   }
 
@@ -709,7 +753,8 @@ Item {
       const kind = kindOf(a)
       acModel.append({
         hex: a.hex || "",
-        kind: kind,
+        kind: kind,                                               // by type: see iconFor
+        mine: isMine(a),
         name: aircraftName(a),
         reg: a.r || "",
         callsign: (a.flight || "").trim(),
@@ -719,7 +764,7 @@ Item {
         track: (typeof a.track === "number") ? a.track : 0,
         seen: seen,
         fixAt: now - seen * 1000,                                 // epoch ms of the position
-        distKm: heliKm(ref, a),                                   // Coast Guard only, else -1
+        distKm: myKm(ref, a),                                     // yours only, else -1
         lat: a.lat,
         lon: a.lon
       })
@@ -760,9 +805,9 @@ Item {
       text = names.length + " aircraft visible"
     } else if (names.length) {
       text = "Visible: " + names.join(", ")
-    } else if (cfg.showMode === "coastguard") {
+    } else if (cfg.showMode === "mine") {
       const outside = list.filter(a => a.lat !== undefined && !inView(a)).map(a => aircraftName(a)).sort()
-      text = "QField Air Traffic: no Coast Guard helicopters in view"
+      text = "QField Air Traffic: none of your aircraft in view"
              + (outside.length ? " (outside it: " + outside.join(", ") + ")" : "")
     } else if (cfg.showMode === "filtered" && activeFilters() && list.some(a => inView(a))) {
       text = "QField Air Traffic: " + list.filter(a => inView(a)).length
@@ -963,8 +1008,9 @@ Item {
     delegate: Item {
       id: marker
       readonly property bool stale: model.seen > cfg.staleSeconds
-      readonly property color fill: stale ? "#9e9e9e" : plugin.modeColour
-      readonly property real iconR: plugin.iconRadius[model.kind]
+      readonly property string iconKind: plugin.iconFor(model.kind, model.mine)
+      readonly property color fill: model.mine ? cfg.myColour : stale ? "#9e9e9e" : plugin.modeColour
+      readonly property real iconR: plugin.iconRadius[iconKind]
 
       MapToScreen {
         id: m2s
@@ -974,7 +1020,7 @@ Item {
 
       x: m2s.screenPoint.x
       y: m2s.screenPoint.y
-      z: model.kind === "cg" ? 1 : 0          // Coast Guard helis on top
+      z: model.mine ? 1 : 0                   // yours on top
 
       // selection ring
       Rectangle {
@@ -987,18 +1033,21 @@ Item {
       }
 
       Canvas {
+        id: iconCanvas
         width: 2 * Math.ceil(marker.iconR) + 2; height: width
         x: -width / 2; y: -height / 2
         rotation: model.track
-        opacity: marker.stale && model.kind === "cg" ? 0.6 : 1     // stays red and white: faded instead
+        opacity: marker.stale && model.mine ? 0.6 : 1     // yours keep their colours: faded instead
         onPaint: {
           const ctx = getContext("2d")
           ctx.reset()
           ctx.translate(width / 2, height / 2)
-          plugin.drawIcon(ctx, model.kind, marker.fill)
+          plugin.drawIcon(ctx, marker.iconKind, marker.fill)
         }
         Component.onCompleted: requestPaint()
       }
+      onIconKindChanged: iconCanvas.requestPaint()    // your icon or colour changed in Settings
+      onFillChanged: iconCanvas.requestPaint()
 
       Rectangle {
         visible: model.hex !== plugin.selectedHex     // (the card says it)
@@ -1143,16 +1192,16 @@ Item {
     id: quickMenu
     title: "QField Air Traffic"
     onAboutToShow: {
-      cgItem.checked = cfg.showMode === "coastguard"
+      mineItem.checked = cfg.showMode === "mine"
       allItem.checked = cfg.showMode === "all"
       filteredItem.checked = cfg.showMode === "filtered"
     }
 
     MenuItem {
-      id: cgItem
-      text: plugin.showLabels[0]
+      id: mineItem
+      text: plugin.showLabels[0] + (plugin.hasMine() ? "" : "…")
       checkable: true
-      onTriggered: plugin.setShow("coastguard")
+      onTriggered: plugin.setShow("mine")
     }
     MenuItem {
       id: allItem
@@ -1191,12 +1240,15 @@ Item {
       buttonSwitch.checked = cfg.showCanvasButton
       autoStartSwitch.checked = cfg.autoStart
       const m = mode || cfg.showMode
-      cgRadio.checked = m === "coastguard"
+      mineRadio.checked = m === "mine"
       allRadio.checked = m === "all"
       filteredRadio.checked = m === "filtered"
       regField.text = cfg.regPrefixes
       callField.text = cfg.callsignPrefixes
       hexField.text = cfg.hexCodes
+      myField.text = cfg.myAircraftList
+      myIconCombo.currentIndex = Math.max(0, myIconCombo.indexOfValue(cfg.myIcon))
+      myColourCombo.currentIndex = Math.max(0, myColourCombo.indexOfValue(cfg.myColour))
       altUnitCombo.currentIndex = cfg.altUnit === "m" ? 1 : 0
       speedUnitCombo.currentIndex = cfg.speedUnit === "kmh" ? 1 : 0
       pollSpin.value = cfg.pollSeconds
@@ -1208,7 +1260,7 @@ Item {
     }
 
     function chosenMode() {
-      return filteredRadio.checked ? "filtered" : allRadio.checked ? "all" : "coastguard"
+      return filteredRadio.checked ? "filtered" : allRadio.checked ? "all" : "mine"
     }
 
     onAccepted: {
@@ -1220,6 +1272,7 @@ Item {
           || cfg.regPrefixes !== regField.text.trim()
           || cfg.callsignPrefixes !== callField.text.trim()
           || cfg.hexCodes !== hexField.text.trim()
+          || cfg.myAircraftList !== myField.text.trim()
       const keyChanged = cfg.adsblolKey !== keyField.text.trim()
 
       cfg.showCanvasButton = buttonSwitch.checked
@@ -1228,6 +1281,9 @@ Item {
       cfg.regPrefixes = regField.text.trim()
       cfg.callsignPrefixes = callField.text.trim()
       cfg.hexCodes = hexField.text.trim()
+      cfg.myAircraftList = myField.text.trim()
+      cfg.myIcon = myIconCombo.currentValue           // live: markers redraw, no refetch
+      cfg.myColour = myColourCombo.currentValue
       cfg.altUnit = altUnitCombo.currentIndex === 1 ? "m" : "ft"
       cfg.speedUnit = speedUnitCombo.currentIndex === 1 ? "kmh" : "kt"
       cfg.pollSeconds = pollSpin.value
@@ -1283,10 +1339,71 @@ Item {
 
         // -- what to show
         SectionLabel { text: "Show (only aircraft in the visible map area)" }
-        RadioButton { id: cgRadio; text: plugin.showLabels[0] }
-        Hint {
+        RadioButton { id: mineRadio; text: plugin.showLabels[0] }
+        ColumnLayout {
+          Layout.fillWidth: true
           Layout.leftMargin: 32
-          text: "The six Irish Coast Guard AW189s (EI-IRD, IRG, IRO, IRR, IRS, IRT)."
+          Label { text: "ICAO hex code and name, one per line" }
+          TextArea {
+            id: myField
+            Layout.fillWidth: true
+            wrapMode: TextEdit.Wrap
+            placeholderText: "e.g. 4CAEF0: EI-IRD"
+            inputMethodHints: Qt.ImhNoPredictiveText
+          }
+          Hint {
+            text: {
+              const p = plugin.parseMyAircraft(myField.text)
+              const n = Object.keys(p.map).length
+              return (n === 1 ? "1 aircraft" : n + " aircraft")
+                     + (p.bad.length ? ". Not understood (each needs a 6-character hex code "
+                                       + "first): " + p.bad.join(", ") : ".")
+            }
+          }
+          RowLayout {
+            Layout.fillWidth: true
+            GridLayout {
+              Layout.fillWidth: true
+              columns: 2
+              Label { text: "Icon" }
+              ComboBox {
+                id: myIconCombo
+                Layout.fillWidth: true
+                model: plugin.myIconChoices
+                textRole: "label"
+                valueRole: "key"
+              }
+              Label { text: "Colour" }
+              ComboBox {
+                id: myColourCombo
+                Layout.fillWidth: true
+                model: plugin.myColourChoices
+                textRole: "label"
+                valueRole: "key"
+              }
+            }
+            Canvas {                                   // preview of the chosen icon
+              id: myIconPreview
+              readonly property string kind: myIconCombo.currentValue === "auto" ? "small"
+                                             : myIconCombo.currentValue || "rescue"
+              readonly property color colour: myColourCombo.currentValue || "#e30613"
+              Layout.preferredWidth: 44
+              Layout.preferredHeight: 44
+              onKindChanged: requestPaint()
+              onColourChanged: requestPaint()
+              onVisibleChanged: if (visible) requestPaint()
+              onPaint: {
+                const ctx = getContext("2d")
+                ctx.reset()
+                ctx.translate(width / 2, height / 2)
+                plugin.drawIcon(ctx, kind, colour)
+              }
+            }
+          }
+          Hint {
+            text: "Your aircraft get this icon whatever is shown, and show their distance from "
+                  + "you. To find a hex code, search for the registration on globe.adsb.fi."
+          }
         }
         RadioButton { id: allRadio; text: plugin.showLabels[1] }
         RadioButton { id: filteredRadio; text: plugin.showLabels[2] }
@@ -1327,7 +1444,7 @@ Item {
         Label { text: "Update every (seconds)" }
         SpinBox { id: pollSpin; from: 5; to: 300; stepSize: 5; editable: true }
         Hint {
-          text: "Faster while a Coast Guard helicopter is within 15 km of you (or of the map "
+          text: "Faster while one of your aircraft is within 15 km of you (or of the map "
                 + "centre without a GPS fix): the closer it is, the faster, down to every 5 s "
                 + "overhead. On adsb.lol that uses its daily allowance faster."
         }
@@ -1391,6 +1508,8 @@ Item {
   }
 
   Component.onCompleted: {
+    if (cfg.showMode === "coastguard")         // saved by 0.1.0
+      cfg.showMode = "mine"
     iface.addItemToPluginsToolbar(trackerButton)
     if (cfg.autoStart)
       setTracking(true)
