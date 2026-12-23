@@ -352,7 +352,7 @@ Item {
 
   // QField's map tap dispatcher: it gives plugins taps only (before QField identifies
   // features) and leaves drags to the map, so the markers don't get in the way of panning.
-  // null on QField versions without it: the MouseAreas and TapHandler below stand in.
+  // null before QField 3.7.2: the MouseAreas and TapHandler below stand in.
   readonly property var pointHandler: (typeof iface.findItemByObjectName === "function")
                                       ? iface.findItemByObjectName("pointHandler") : null
   readonly property string pointHandlerName: "qfield_air_traffic"

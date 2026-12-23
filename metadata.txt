@@ -3,5 +3,5 @@ name=QField Air Traffic
 description=Informal live aircraft overlay from free ADS-B data (adsb.fi or adsb.lol): your own list of aircraft (default: the Irish Coast Guard helicopters), all aircraft, or filtered aircraft in the visible map area, with icons for helicopters, small, medium and large planes and ground vehicles (yours get an icon and colour you choose). Tap an aircraft for its flown track. Your aircraft show their distance from you, and updates come faster while one is within 15 km. Not for operational use.
 author=Tyhol
 icon=icon.svg
-version=0.2.0
+version=0.2.1
 homepage=https://github.com/TyHol/QField_air_traffic

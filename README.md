@@ -10,20 +10,20 @@ A [QField](https://qfield.org) plugin that shows live aircraft on the map from f
 - **Tap an aircraft** for its details and the track it has flown. Tap anywhere else on the map to close them.
 - **Old positions grey out** when an aircraft hasn't been updated for a while (60 s by default).
 
-Latest release: **[v0.2.0](https://github.com/TyHol/QField_air_traffic/releases/latest)**
+Latest release: **[v0.2.1](https://github.com/TyHol/QField_air_traffic/releases/latest)**
 
 ---
 
 ## Install
-<img width="150" height="150" alt="QR code for the v0.2.0 install link" src="install_qr_qfield_air_traffic-v0.2.0.png" />
+<img width="150" height="150" alt="QR code for the v0.2.1 install link" src="install_qr_qfield_air_traffic-v0.2.1.png" />
 
 **From a link**: in QField open **Settings → Plugins → Install plugin from URL** and paste:
 
 ```
-https://github.com/TyHol/QField_air_traffic/releases/download/v0.2.0/QField_air_traffic-v0.2.0.zip
+https://github.com/TyHol/QField_air_traffic/releases/download/v0.2.1/QField_air_traffic-v0.2.1.zip
 ```
 
-**From a file**: download `QField_air_traffic-v0.2.0.zip` from the [release page](https://github.com/TyHol/QField_air_traffic/releases/latest) and unzip it into QField's `plugins/QField_air_traffic` folder (on Windows: `Documents\QField Documents\QField\plugins\`).
+**From a file**: download `QField_air_traffic-v0.2.1.zip` from the [release page](https://github.com/TyHol/QField_air_traffic/releases/latest) and unzip it into QField's `plugins/QField_air_traffic` folder (on Windows: `Documents\QField Documents\QField\plugins\`).
 
 ## Using it
 
