@@ -350,6 +350,13 @@ Item {
   readonly property var geomUtils: (typeof QfGeometryUtils !== "undefined")
                                    ? QfGeometryUtils : GeometryUtils
 
+  // QField's map tap dispatcher: it gives plugins taps only (before QField identifies
+  // features) and leaves drags to the map, so the markers don't get in the way of panning.
+  // null on QField versions without it: the MouseAreas and TapHandler below stand in.
+  readonly property var pointHandler: (typeof iface.findItemByObjectName === "function")
+                                      ? iface.findItemByObjectName("pointHandler") : null
+  readonly property string pointHandlerName: "qfield_air_traffic"
+
   parent: mapCanvas
   anchors.fill: parent
 
@@ -852,29 +859,53 @@ Item {
     selCanvas.requestPaint()
   }
 
-  // is an aircraft's marker at this spot on the screen?
+  // hex code of the aircraft whose marker is nearest this point (map canvas pixels), "" if none
   function aircraftAt(point) {
+    let best = "", bestPx = 24                 // a fingertip
     for (let i = 0; i < acModel.count; i++) {
       const a = acModel.get(i)
       const p = mapCanvas.mapSettings.coordinateToScreen(toMapCrs(a.lon, a.lat))
-      if (Math.abs(point.x - p.x) <= 20 && Math.abs(point.y - p.y) <= 20)
-        return true
+      const px = Math.hypot(point.x - p.x, point.y - p.y)
+      if (px <= bestPx) {
+        best = a.hex
+        bestPx = px
+      }
     }
+    return best
+  }
+
+  function onCard(point) {
+    return selCard.visible && point.x >= selCard.x && point.x <= selCard.x + selCard.width
+           && point.y >= selCard.y && point.y <= selCard.y + selCard.height
+  }
+
+  // A tap on the map, from QField's point handler. True = handled, so QField doesn't identify
+  // features there too. A tap anywhere else closes the card, and QField carries on as usual.
+  function mapTapped(point, interactionType) {
+    if (interactionType !== "clicked")
+      return false
+    const hex = aircraftAt(point)
+    if (hex) {
+      selectAircraft(hex)                      // (the selected one again: deselect)
+      return true
+    }
+    if (onCard(point)) {                       // tap the card: close it
+      deselect()
+      return true
+    }
+    if (selectedHex)
+      deselect()
     return false
   }
 
-  // a tap on the map away from the aircraft and the card: deselect
-  function tapAway(point) {
-    const onCard = selCard.visible && point.x >= selCard.x && point.x <= selCard.x + selCard.width
-                   && point.y >= selCard.y && point.y <= selCard.y + selCard.height
-    if (!onCard && !aircraftAt(point))
-      deselect()
-  }
-
-  // passive: the map still pans, zooms and identifies
+  // older QField without the point handler: a tap away from the aircraft and the card
+  // deselects (passive: the map still pans, zooms and identifies)
   TapHandler {
-    enabled: plugin.selectedHex !== ""
-    onTapped: (eventPoint) => plugin.tapAway(eventPoint.position)
+    enabled: !plugin.pointHandler && plugin.selectedHex !== ""
+    onTapped: (eventPoint) => {
+      if (!plugin.onCard(eventPoint.position) && !plugin.aircraftAt(eventPoint.position))
+        plugin.deselect()
+    }
   }
 
   // This flight's positions (from the last "new leg" flag) in map CRS, joined up to
@@ -1068,7 +1099,8 @@ Item {
         }
       }
 
-      MouseArea {
+      MouseArea {                             // older QField only: see pointHandler
+        enabled: !plugin.pointHandler
         x: -20; y: -20; width: 40; height: 40
         onClicked: plugin.selectAircraft(model.hex)
       }
@@ -1171,8 +1203,8 @@ Item {
       }
     }
 
-    // tap the card: close it
-    MouseArea { anchors.fill: parent; onClicked: plugin.deselect() }
+    // tap the card: close it (older QField only: else mapTapped does, and the map pans under it)
+    MouseArea { anchors.fill: parent; enabled: !plugin.pointHandler; onClicked: plugin.deselect() }
   }
 
   // ---- canvas button (optional) --------------------------------------------
@@ -1511,7 +1543,15 @@ Item {
     if (cfg.showMode === "coastguard")         // saved by 0.1.0
       cfg.showMode = "mine"
     iface.addItemToPluginsToolbar(trackerButton)
+    if (pointHandler)
+      pointHandler.registerHandler(pointHandlerName,
+                                   (point, type, interactionType) => plugin.mapTapped(point, interactionType))
     if (cfg.autoStart)
       setTracking(true)
+  }
+
+  Component.onDestruction: {
+    if (pointHandler)
+      pointHandler.deregisterHandler(pointHandlerName)   // else it outlives the plugin
   }
 }
