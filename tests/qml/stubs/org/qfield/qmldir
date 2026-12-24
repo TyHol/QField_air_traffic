@@ -1,0 +1,5 @@
+module org.qfield
+QfToolButton 1.0 QfToolButton.qml
+MapToScreen 1.0 MapToScreen.qml
+singleton GeometryUtils 1.0 GeometryUtils.qml
+singleton CoordinateReferenceSystemUtils 1.0 CoordinateReferenceSystemUtils.qml
