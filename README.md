@@ -10,20 +10,20 @@ A [QField](https://qfield.org) plugin that shows live aircraft on the map from f
 - **Tap an aircraft** for its details and the track it has flown. Tap anywhere else on the map to close them.
 - **Old positions grey out** when an aircraft hasn't been updated for a while (60 s by default).
 
-Latest release: **[v0.2.1](https://github.com/TyHol/QField_air_traffic/releases/latest)**
+Latest release: **[v0.2.2](https://github.com/TyHol/QField_air_traffic/releases/latest)**
 
 ---
 
 ## Install
-<img width="150" height="150" alt="QR code for the v0.2.1 install link" src="install_qr_qfield_air_traffic-v0.2.1.png" />
+<img width="150" height="150" alt="QR code for the v0.2.2 install link" src="install_qr_qfield_air_traffic-v0.2.2.png" />
 
 **From a link**: in QField open **Settings → Plugins → Install plugin from URL** and paste:
 
 ```
-https://github.com/TyHol/QField_air_traffic/releases/download/v0.2.1/QField_air_traffic-v0.2.1.zip
+https://github.com/TyHol/QField_air_traffic/releases/download/v0.2.2/QField_air_traffic-v0.2.2.zip
 ```
 
-**From a file**: download `QField_air_traffic-v0.2.1.zip` from the [release page](https://github.com/TyHol/QField_air_traffic/releases/latest) and unzip it into QField's `plugins/QField_air_traffic` folder (on Windows: `Documents\QField Documents\QField\plugins\`).
+**From a file**: download `QField_air_traffic-v0.2.2.zip` from the [release page](https://github.com/TyHol/QField_air_traffic/releases/latest) and unzip it into QField's `plugins/QField_air_traffic` folder (on Windows: `Documents\QField Documents\QField\plugins\`).
 
 ## Using it
 
@@ -32,6 +32,9 @@ https://github.com/TyHol/QField_air_traffic/releases/download/v0.2.1/QField_air_
 - **Long-press it** to choose what to show (*My aircraft*, *All aircraft* or *Filtered aircraft*) or to open *Settings…*. The settings are also in QField's **Settings → Plugins** list, under the cog next to *QField Air Traffic*.
 
 Only aircraft in the visible map area (plus a small margin) are fetched, so zoom out to see more.
+When you pan or zoom, the last update is shown again wherever it covers the new view, so moving the
+map seldom sends a request: never in *My aircraft*, which asks for your aircraft wherever they are,
+and in the other modes only when the map moves beyond the area last fetched.
 
 ### Settings
 | Setting | What it does |
@@ -48,11 +51,20 @@ Only aircraft in the visible map area (plus a small margin) are fetched, so zoom
 
 | Source | Terms |
 |---|---|
-| **[adsb.fi](https://adsb.fi)** (default) | Free, no key, no daily limit. Personal, non-commercial use only, and the map credits adsb.fi. adsb.fi briefly blocks devices whose requests keep failing, so the plugin pauses for 5 minutes after a rejected request. |
+| **[adsb.fi](https://adsb.fi)** (default) | Free, no key, no daily limit. Personal, non-commercial use only, and the map credits adsb.fi. adsb.fi allows one request a second and briefly blocks devices whose requests keep failing, so the plugin leaves at least 2 s between requests and pauses for 5 minutes after a rejected request. |
 | **[adsb.lol](https://adsb.lol)** | 500 requests a day per internet connection without a key, shared by every device on it; a free key gives 1,000 a day. Data licensed [ODbL](https://opendatacommons.org/licenses/odbl/). The flown track of a tapped aircraft always comes from adsb.lol (one request per tap). |
 | **Custom URL** | Any ADSBExchange v2-compatible API: a base URL ending in `/v2`. |
 
+When a source says its request limit has been reached, the plugin pauses for a minute (or as long as the
+source asks), and twice as long each time it happens again, up to 15 minutes.
+
 The optional adsb.lol API key is sent to adsb.lol only, and is stored unencrypted in QField's settings.
+
+## Tests
+
+`tests/qml` runs the plugin outside QField, with stand-in QField modules and a fake ADS-B server, and
+checks when it sends requests. Install PySide6 (`pip install PySide6-Essentials`), then run
+`python tests/qml/run_tests.py`.
 
 ## Licence
 
