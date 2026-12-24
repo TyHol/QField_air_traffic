@@ -270,7 +270,7 @@ Item {
   readonly property string adsbLol: "https://api.adsb.lol"
   readonly property string adsbFi: "https://opendata.adsb.fi/api"
   readonly property var sourceIds: ["adsb.fi", "adsb.lol", "custom"]  // order = dialog combo
-  readonly property int gapMs: 1100           // between requests: adsb.fi allows 1/s
+  readonly property int gapMs: 2000           // from a reply to the next request: adsb.fi allows 1/s
   readonly property int rejectedPauseS: 300   // after 400/401/403/404
   readonly property real margin: 0.10         // added on each side of the visible map
 
@@ -325,8 +325,10 @@ Item {
   property bool capWarned: false             // warned about the 250 nm API limit
   property int fetchGen: 0                   // bumped on stop: late replies are ignored
   property real busySince: 0                 // epoch ms the current request was sent
-  property real lastRequestAt: 0             // epoch ms the last data request was sent
+  property real lastRequestAt: 0             // epoch ms the last data request was sent, then answered
   property real pauseUntil: 0                // epoch ms: rate limited / rejected until then
+  property int limitHits: 0                  // request limit replies in a row: each doubles the pause
+  property var lastReply: null               // {list, at, mode, area}: shown again as the map moves
   property string problem: ""                // problem already reported (not repeated)
   property int quotaLeft: -1                 // adsb.lol requests left (-1 = not seen yet)
   property real quotaResetAt: 0              // epoch ms
@@ -366,23 +368,22 @@ Item {
     id: pollTimer
     interval: plugin.pollIntervalS * 1000      // a change restarts the count from now
     repeat: true
-    running: plugin.tracking
-    triggeredOnStart: true
+    running: plugin.tracking                   // poll() restarts it: it counts from the last request
     onTriggered: plugin.poll()
   }
 
-  // re-fetch shortly after the user stops panning/zooming
+  // shortly after the user stops panning/zooming: show the new view, fetching only if need be
   Timer {
     id: viewPollTimer
     interval: 1500
     repeat: false
-    onTriggered: if (plugin.tracking) plugin.poll()
+    onTriggered: if (plugin.tracking) plugin.viewChanged()
   }
 
   // waits out the gap before the next request (adsb.fi allows one per second)
   Timer {
     id: gapTimer
-    interval: 1100                             // set before each start
+    interval: plugin.gapMs                     // set before each start
     repeat: false
     onTriggered: if (plugin.tracking) plugin.poll()
   }
@@ -419,6 +420,7 @@ Item {
       if (Date.now() < pauseUntil)
         toast("QField Air Traffic: requests paused for another "
               + waitText(Math.ceil((pauseUntil - Date.now()) / 1000)))
+      Qt.callLater(() => { if (tracking) poll() })   // the first poll; pollTimer does the rest
     }
   }
 
@@ -498,11 +500,13 @@ Item {
     return { lat: c.lat, lon: c.lon, radius: radius, box: box }
   }
 
-  function requestUrl() {
+  // {url, mode, area}: area is the circle {lat, lon, nm} the reply will cover. null for
+  // My aircraft: it asks for your codes, so they're found wherever they are.
+  function nextRequest() {
     const q = viewQuery()
     queryBox = q.box
     if (cfg.showMode === "mine")                   // just your codes: far less data than the area
-      return hexUrl(Object.keys(myAircraft))
+      return { url: hexUrl(Object.keys(myAircraft)), mode: "mine", area: null }
     // at least closeKm round the centre, so one of yours close by is always seen
     let nm = Math.max(1, Math.ceil(Math.max(q.radius, closeKm / 1.852)))
     if (nm > 250) {
@@ -514,7 +518,8 @@ Item {
     } else {
       capWarned = false
     }
-    return pointUrl(q.lat, q.lon, nm)
+    return { url: pointUrl(q.lat, q.lon, nm), mode: cfg.showMode,
+             area: { lat: q.lat, lon: q.lon, nm: nm } }
   }
 
   // has a position inside the visible map plus margin
@@ -590,7 +595,8 @@ Item {
       gapTimer.restart()
       return
     }
-    const url = requestUrl()
+    const req = nextRequest()
+    const url = req.url
     const gen = fetchGen
     busy = true
     busySince = Date.now()
@@ -601,17 +607,49 @@ Item {
       if (xhr.readyState !== XMLHttpRequest.DONE || gen !== fetchGen)
         return                                     // stopped while the request ran
       busy = false
+      lastRequestAt = Date.now()                   // the gap runs from the reply, so slow ones can't bunch up
       const list = readReply(xhr, url)
-      if (list !== null)
-        update(list)
-      if (repollPending) {
+      if (list !== null) {
+        lastReply = { list: list, at: lastRequestAt, mode: req.mode, area: req.area }
+        update(list, lastRequestAt)
+      }
+      if (repollPending) {                         // the view moved, or a poll came due, meanwhile
         repollPending = false
-        poll()
+        viewChanged()
       }
     }
     xhr.open("GET", url)
     addKeyHeader(xhr, url)
     xhr.send()
+    if (tracking)
+      pollTimer.restart()                          // the next regular poll is a full interval away
+  }
+
+  // The map moved. Show the last reply's aircraft in the new view if that reply covers it,
+  // and only ask again if it doesn't: in My aircraft a pan or zoom never needs a request,
+  // in the other modes only one that goes beyond the area last asked for.
+  function viewChanged() {
+    const q = viewQuery()
+    if (busy || !covers(lastReply, q)) {
+      poll()
+      return
+    }
+    queryBox = q.box
+    update(lastReply.list, lastReply.at)
+  }
+
+  // the reply is for what is shown now, no older than a poll interval, and its area
+  // (null = anywhere) holds the whole view plus margin
+  function covers(reply, q) {
+    if (!reply || reply.mode !== cfg.showMode || Date.now() - reply.at > pollIntervalS * 1000)
+      return false
+    if (!reply.area)
+      return true
+    for (const la of [q.box.minLat, q.box.maxLat])
+      for (const lo of [q.box.minLon, q.box.maxLon])
+        if (distanceNm(reply.area.lat, reply.area.lon, la, lo) > reply.area.nm)
+          return false
+    return true
   }
 
   // the aircraft in a reply; null after an error (reported, perhaps pausing)
@@ -619,8 +657,10 @@ Item {
     if (isAdsbLol(url))
       noteQuota(xhr)
     const host = hostOf(url)
-    if (xhr.status === 429) {
-      backOff(retryAfter(xhr), host + " request limit reached")
+    if (xhr.status === 429) {                      // hit again and again: wait longer each time
+      limitHits++
+      backOff(Math.max(retryAfter(xhr), Math.min(900, 60 * Math.pow(2, limitHits - 1))),
+              host + " request limit reached")
       return null
     }
     if ([400, 401, 403, 404].indexOf(xhr.status) >= 0) {
@@ -637,6 +677,7 @@ Item {
     try {
       const list = (JSON.parse(xhr.responseText).ac || []).filter(a => a.hex)
       reportProblem("")
+      limitHits = 0
       return list
     } catch (e) {
       reportProblem("bad response from " + host)
@@ -684,6 +725,8 @@ Item {
   }
 
   function clearAll() {
+    abortFetch()                                   // a reply on its way would be for the old choice
+    lastReply = null
     acModel.clear()
     lastVisibleKey = "\n"
     nearKm = -1; nearName = ""
@@ -746,7 +789,8 @@ Item {
             + " km, updating every " + pollIntervalS + " s")
   }
 
-  function update(list) {
+  // at = epoch ms the reply came: ages count from then, as a reply can be shown again later
+  function update(list, at) {
     acModel.clear()
     const now = Date.now()
     const ref = referencePoint()
@@ -756,7 +800,7 @@ Item {
       const a = list[i]
       if (!keep(a))
         continue
-      const seen = (typeof a.seen_pos === "number") ? a.seen_pos : 0
+      const seen = ((typeof a.seen_pos === "number") ? a.seen_pos : 0) + (now - at) / 1000
       const kind = kindOf(a)
       acModel.append({
         hex: a.hex || "",
@@ -1326,6 +1370,7 @@ Item {
 
       if (changed || keyChanged) {
         plugin.pauseUntil = 0                      // new choice / source / key: try again now
+        plugin.limitHits = 0
         plugin.problem = ""
       }
       if (changed)
